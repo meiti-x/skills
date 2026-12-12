@@ -356,7 +356,7 @@ When reviewing upload features, check size limits, MIME detection, extensions, a
 
 PHP's PDO and mysqli both support prepared statements. Never concatenate user input into SQL strings. Dynamic identifiers (table/column names) must go through a whitelist mapping.
 
-> **跨语言 SQL 注入防护详见 [SQL Injection Prevention Guide](cross-cutting/sql-injection-prevention.md)**，含 Python/Java/Go/Node.js/PHP/C# 示例及 ORM 不安全用法。
+> **For cross-language SQL injection prevention, see [SQL Injection Prevention Guide](cross-cutting/sql-injection-prevention.md)**, including Python/Java/Go/Node.js/PHP/C# examples and unsafe ORM patterns.
 
 ### Wrap multi-step writes in transactions
 

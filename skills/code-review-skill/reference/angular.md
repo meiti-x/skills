@@ -1,64 +1,64 @@
 # Angular Code Review Guide
 
-> Angular 17+ 代码审查指南，覆盖 Signals、Standalone 组件、RxJS 反模式、Zoneless 变更检测、模板最佳实践及性能优化等核心主题。
+> Angular 17+ code review guide covering Signals, Standalone components, RxJS anti-patterns, Zoneless change detection, template best practices, and performance optimization.
 
-## 目录
+## Table of Contents
 
-- [Signals 与变更检测](#signals-与变更检测)
-- [Standalone 组件迁移](#standalone-组件迁移)
-- [RxJS 反模式](#rxjs-反模式)
-- [Zoneless 变更检测](#zoneless-变更检测)
-- [模板最佳实践](#模板最佳实践)
-- [性能优化](#性能优化)
-- [测试](#测试)
-- [路由守卫](#路由守卫)
-- [依赖注入模式](#依赖注入模式)
+- [Signals & Change Detection](#signals--change-detection)
+- [Standalone Component Migration](#standalone-component-migration)
+- [RxJS Anti-Patterns](#rxjs-anti-patterns)
+- [Zoneless Change Detection](#zoneless-change-detection)
+- [Template Best Practices](#template-best-practices)
+- [Performance Optimization](#performance-optimization)
+- [Testing](#testing)
+- [Route Guards](#route-guards)
+- [Dependency Injection Patterns](#dependency-injection-patterns)
 - [HttpInterceptor](#httpinterceptor)
 - [Review Checklist](#review-checklist)
 
 ---
 
-## Signals 与变更检测
+## Signals & Change Detection
 
-### Signal + OnPush 自动触发变更检测
+### Signal + OnPush automatically triggers change detection
 
 ```typescript
-// ❌ 可变状态 + OnPush = 界面不更新
+// ❌ Mutable state + OnPush = UI does not update
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `<p>{{ data.name }}</p>`,
 })
 export class UserProfile {
   data = { name: 'Alice' };
-  changeName() { this.data.name = 'Bob'; } // UI 不会更新！
+  changeName() { this.data.name = 'Bob'; } // UI will not update!
 }
 
-// ✅ Signal + OnPush = 自动变更检测
+// ✅ Signal + OnPush = automatic change detection
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `<p>{{ name() }}</p>`,
 })
 export class UserProfile {
   name = signal('Alice');
-  changeName() { this.name.set('Bob'); } // 自动触发 CD
+  changeName() { this.name.set('Bob'); } // Automatically triggers CD
 }
 ```
 
-### @Input() 对象变异不会被 OnPush 检测
+### @Input() object mutation is not detected by OnPush
 
 ```typescript
-// ❌ 变异 Input 对象——引用不变，OnPush 不检测
+// ❌ Mutating an Input object — reference unchanged, OnPush does not detect
 @Input() config!: Config;
 updateConfig() { this.config.theme = 'dark'; }
 
-// ✅ 创建新引用
+// ✅ Create a new reference
 updateConfig() { this.config = { ...this.config, theme: 'dark' }; }
 ```
 
-### computed() 用于派生状态
+### computed() for derived state
 
 ```typescript
-// ❌ effect 用于同步状态——反模式，可能触发额外 CD 周期
+// ❌ effect used to sync state — anti-pattern, may trigger extra CD cycles
 export class CartComponent {
   total = signal(0);
   discounted = signal(0);
@@ -68,37 +68,37 @@ export class CartComponent {
   }
 }
 
-// ✅ computed 用于派生状态——惰性计算，无副作用
+// ✅ computed for derived state — lazy, no side effects
 export class CartComponent {
   total = signal(0);
   discounted = computed(() => this.total() * 0.9);
 }
 ```
 
-### effect() 中 Signal 读取在 await 后不会被追踪
+### Signal reads after await inside effect() are not tracked
 
 ```typescript
-// ❌ await 之后读取 Signal——依赖未被追踪
+// ❌ Reading a Signal after await — dependency is not tracked
 effect(async () => {
   const data = await fetchUserData();
-  console.log(`Theme: ${theme()}`); // theme() 未被追踪！
+  console.log(`Theme: ${theme()}`); // theme() is not tracked!
 });
 
-// ✅ 在 await 之前同步读取
+// ✅ Read synchronously before await
 effect(async () => {
-  const currentTheme = theme(); // 同步读取，被追踪
+  const currentTheme = theme(); // Synchronous read, tracked
   const data = await fetchUserData();
   console.log(`Theme: ${currentTheme}`);
 });
 ```
 
-### effect 只在特定场景使用
+### Use effect only in specific scenarios
 
 ```typescript
-// ❌ 用 effect 同步两个 Signal——永远用 computed
+// ❌ Using effect to sync two Signals — always use computed
 effect(() => { this.filtered.set(this.items().filter(i => i.active)); });
 
-// ✅ effect 的合理场景：DOM 操作、分析日志、订阅外部源
+// ✅ Appropriate effect uses: DOM work, analytics logging, external subscriptions
 effect(() => {
   const canvas = this.canvasRef.nativeElement;
   const ctx = canvas.getContext('2d');
@@ -112,19 +112,19 @@ effect(() => {
 
 ---
 
-## Standalone 组件迁移
+## Standalone Component Migration
 
-### Angular 19+ standalone 是默认值
+### Angular 19+ standalone is the default
 
 ```typescript
-// ❌ Legacy NgModule 组件
+// ❌ Legacy NgModule component
 @Component({
   selector: 'old-component',
   standalone: false,
 })
 export class OldComponent {}
 
-// ✅ 现代 Standalone 组件（Angular 19+ standalone 是默认值）
+// ✅ Modern Standalone component (Angular 19+ standalone is default)
 @Component({
   selector: 'user-profile',
   imports: [ProfilePhoto, RouterLink],
@@ -133,28 +133,28 @@ export class OldComponent {}
 export class UserProfile {}
 ```
 
-### 审查标记
+### Migration signals to look for
 
 ```typescript
-// ⚠️ 需要迁移的信号：
+// ⚠️ Signals that need migration:
 // 1. standalone: false
 // 2. @NgModule declarations
-// 3. 组件通过 NgModule 而非直接 import
+// 3. Components imported via NgModule instead of direct import
 
-// ✅ 迁移路径：
-// 1. 删除 standalone: false
-// 2. 将依赖添加到组件的 imports 数组
-// 3. 如果不再有 declarations，删除 NgModule
+// ✅ Migration path:
+// 1. Remove standalone: false
+// 2. Add dependencies to the component's imports array
+// 3. Delete the NgModule if it no longer has declarations
 ```
 
 ---
 
-## RxJS 反模式
+## RxJS Anti-Patterns
 
-### subscribe() 必须配 takeUntilDestroyed
+### subscribe() must use takeUntilDestroyed
 
 ```typescript
-// ❌ 裸 subscribe——内存泄漏！组件销毁后仍继续接收数据
+// ❌ Bare subscribe — memory leak! Keeps receiving after the component is destroyed
 @Component({ /* ... */ })
 export class UserProfile implements OnInit {
   ngOnInit() {
@@ -162,7 +162,7 @@ export class UserProfile implements OnInit {
   }
 }
 
-// ✅ takeUntilDestroyed——自动在组件销毁时取消（需在构造函数或注入上下文中调用）
+// ✅ takeUntilDestroyed — auto-unsubscribes on destroy (call in constructor or injection context)
 @Component({ /* ... */ })
 export class UserProfile {
   constructor() {
@@ -172,7 +172,7 @@ export class UserProfile {
   }
 }
 
-// ✅ 在构造函数外使用——传入 DestroyRef
+// ✅ Outside the constructor — pass DestroyRef
 @Component({ /* ... */ })
 export class UserProfile {
   private destroyRef = inject(DestroyRef);
@@ -183,48 +183,48 @@ export class UserProfile {
 }
 ```
 
-### toSignal 优于 AsyncPipe
+### Prefer toSignal over AsyncPipe
 
 ```typescript
-// ❌ AsyncPipe——需要导入，模板中有 | async
+// ❌ AsyncPipe — needs import; template uses | async
 @Component({
   imports: [AsyncPipe],
   template: `{{ data$ | async }}`,
 })
 
-// ✅ toSignal——自动取消订阅，可在任何地方使用
+// ✅ toSignal — auto-unsubscribes, usable anywhere
 export class UserProfile {
   data = toSignal(this.data$, { initialValue: null });
-  // 模板直接用 data()
+  // Template uses data() directly
 }
 ```
 
-### 避免重复 toSignal 调用
+### Avoid repeated toSignal calls
 
 ```typescript
-// ❌ toSignal 每次调用都创建新订阅
+// ❌ Each toSignal call creates a new subscription
 getData() {
   return toSignal(this.http.get('/api/data'));
 }
 
-// ✅ 存储结果
+// ✅ Store the result
 data = toSignal(this.http.get('/api/data'), { initialValue: null });
 ```
 
 ---
 
-## Zoneless 变更检测
+## Zoneless Change Detection
 
-### 普通属性变异不会被检测（Angular 21+）
+### Plain property mutation is not detected (Angular 21+)
 
 ```typescript
-// ❌ Zoneless 下普通属性赋值不触发 CD
+// ❌ Under Zoneless, assigning plain properties does not trigger CD
 export class UserService {
   user: User | null = null;
-  loadUser() { this.user = fetchResult; } // 不触发！
+  loadUser() { this.user = fetchResult; } // Does not trigger!
 }
 
-// ✅ Signal 自动触发 CD
+// ✅ Signals automatically trigger CD
 export class UserService {
   private _user = signal<User | null>(null);
   readonly user = this._user.asReadonly();
@@ -232,125 +232,125 @@ export class UserService {
 }
 ```
 
-### NgZone API 在 Zoneless 中失效
+### NgZone APIs do not work under Zoneless
 
 ```typescript
-// ❌ NgZone.onStable 在 zoneless 中永远不会触发
-ngZone.onStable.subscribe(() => { /* 永远不触发 */ });
+// ❌ NgZone.onStable never fires under zoneless
+ngZone.onStable.subscribe(() => { /* never fires */ });
 
-// ✅ 使用 afterNextRender
-afterNextRender({ write: () => { /* CD 之后执行 */ } });
+// ✅ Use afterNextRender
+afterNextRender({ write: () => { /* runs after CD */ } });
 ```
 
-### Reactive Forms 变异需要 markForCheck
+### Reactive Forms mutations need markForCheck
 
 ```typescript
-// ❌ Reactive Forms 的 setValue/patchValue 在 zoneless 中不自动调度 CD
-this.form.patchValue({ name: 'Alice' }); // UI 可能不更新
+// ❌ Reactive Forms setValue/patchValue do not auto-schedule CD under zoneless
+this.form.patchValue({ name: 'Alice' }); // UI may not update
 
-// ✅ 手动标记或通过 Signal 反映
+// ✅ Mark manually or reflect via a Signal
 this.form.patchValue({ name: 'Alice' });
 this.cdr.markForCheck();
 ```
 
-### Zoneless 下有效的 CD 触发器
+### Effective CD triggers under Zoneless
 
-| 触发器 | 说明 |
+| Trigger | Description |
 |--------|------|
-| `signal.set()` / `.update()` | Signal 更新自动触发 |
-| `ChangeDetectorRef.markForCheck()` | 手动标记 |
-| `ComponentRef.setInput()` | 输入绑定 |
-| 模板事件监听器回调 | 用户交互 |
+| `signal.set()` / `.update()` | Signal updates trigger automatically |
+| `ChangeDetectorRef.markForCheck()` | Manual mark |
+| `ComponentRef.setInput()` | Input binding |
+| Template event listener callbacks | User interaction |
 
 ---
 
-## 模板最佳实践
+## Template Best Practices
 
-### 复杂逻辑提取为 computed Signal
+### Extract complex logic into computed Signals
 
 ```typescript
-// ❌ 模板中复杂表达式
+// ❌ Complex expressions in the template
 template: `<div *ngIf="items.filter(i => i.active).length > 0 && user.role === 'admin'">`
 
-// ✅ 提取为 computed
+// ✅ Extract into computed
 filteredItems = computed(() => this.items().filter(i => i.active));
 shouldShow = computed(() => this.filteredItems().length > 0 && this.user().role === 'admin');
 template: `@if (shouldShow()) { <div>...</div> }`
 ```
 
-### 原生绑定优于 NgClass / NgStyle
+### Prefer native bindings over NgClass / NgStyle
 
 ```typescript
-// ❌ NgClass/NgStyle——额外指令开销
+// ❌ NgClass/NgStyle — extra directive overhead
 template: `<div [ngClass]="{active: isActive}" [ngStyle]="{'color': textColor}">`
 
-// ✅ 原生 class/style 绑定——性能更好
+// ✅ Native class/style bindings — better performance
 template: `<div [class.active]="isActive" [style.color]="textColor">`
 ```
 
-### 模板专用成员标记 protected
+### Mark template-only members as protected
 
 ```typescript
-// ❂ 模板专用方法暴露为 public
+// ❂ Template-only methods exposed as public
 export class UserProfile {
   formatName(name: string) { return name.trim(); }
 }
 
-// ✅ 模板专用成员用 protected
+// ✅ Use protected for template-only members
 export class UserProfile {
   protected formatName(name: string) { return name.trim(); }
 }
 ```
 
-### Angular 管理的属性标记 readonly
+### Mark Angular-managed properties as readonly
 
 ```typescript
-// ❌ input/output/model 可被意外覆盖
+// ❌ input/output/model can be accidentally overwritten
 userId = input<string>();
 userSaved = output<void>();
 
-// ✅ readonly 防止意外赋值
+// ✅ readonly prevents accidental assignment
 readonly userId = input<string>();
 readonly userSaved = output<void>();
 readonly userName = model<string>();
 ```
 
-### 命名规范：操作名而非事件名
+### Naming convention: action names, not event names
 
 ```typescript
-// ❌ 以事件命名
+// ❌ Named after the event
 template: `<button (click)="handleClick()">Save</button>`
 
-// ✅ 以操作命名
+// ✅ Named after the action
 template: `<button (click)="saveUserData()">Save</button>`
 ```
 
 ---
 
-## 性能优化
+## Performance Optimization
 
-### effect 是最后手段——优先 computed
+### effect is a last resort — prefer computed
 
 ```typescript
-// ❌ effect 用于状态同步——触发额外 CD，可能无限循环
+// ❌ effect for state sync — triggers extra CD, may infinite-loop
 effect(() => {
   this.filteredItems.set(this.items().filter(i => i.active));
 });
 
-// ✅ computed——惰性计算，无副作用，无额外 CD
+// ✅ computed — lazy, no side effects, no extra CD
 filteredItems = computed(() => this.items().filter(i => i.active));
 ```
 
-### afterRenderEffect 分离读写阶段
+### afterRenderEffect separates read/write phases
 
 ```typescript
-// ❌ 无阶段指定 = mixedReadWrite = 额外 DOM 回流
+// ❌ No phase specified = mixedReadWrite = extra DOM reflow
 afterRenderEffect(() => {
-  const height = el.offsetHeight; // 读
-  el.style.height = height + 10 + 'px'; // 写
+  const height = el.offsetHeight; // read
+  el.style.height = height + 10 + 'px'; // write
 });
 
-// ✅ 分离阶段减少回流
+// ✅ Separate phases to reduce reflow
 afterRenderEffect({
   earlyRead: () => el.offsetHeight,
   write: (height) => { el.style.height = height() + 10 + 'px'; },
@@ -358,10 +358,10 @@ afterRenderEffect({
 });
 ```
 
-### inject() 优于构造函数注入
+### Prefer inject() over constructor injection
 
 ```typescript
-// ❌ 构造函数注入——多依赖时难以阅读
+// ❌ Constructor injection — hard to read with many dependencies
 export class UserService {
   constructor(
     private http: HttpClient,
@@ -370,7 +370,7 @@ export class UserService {
   ) {}
 }
 
-// ✅ inject()——更好的类型推断和可读性
+// ✅ inject() — better type inference and readability
 export class UserService {
   private http = inject(HttpClient);
   private router = inject(Router);
@@ -382,12 +382,12 @@ export class UserService {
 
 ---
 
-## 测试
+## Testing
 
-### 组件测试（TestBed）
+### Component tests (TestBed)
 
 ```typescript
-// ✅ 独立组件测试
+// ✅ Standalone component test
 @Component({
   standalone: true,
   template: `<button (click)="increment()">{{ count() }}</button>`,
@@ -418,10 +418,10 @@ describe('CounterComponent', () => {
 });
 ```
 
-### 服务测试（依赖注入 Mock）
+### Service tests (DI mocks)
 
 ```typescript
-// ✅ 使用 TestBed.inject + provide 覆盖
+// ✅ Use TestBed.inject + provide overrides
 @Injectable({ providedIn: 'root' })
 export class UserService {
   private http = inject(HttpClient);
@@ -458,15 +458,15 @@ describe('UserService', () => {
 });
 ```
 
-### 集成测试策略
+### Integration testing strategy
 
 ```typescript
-// ❌ 过度 Mock——测试的是 Mock 而非真实行为
+// ❌ Over-mocking — you are testing the mock, not real behavior
 provideHttpClient: () => ({
   get: jasmine.createSpy().and.returnValue(of(mockData)),
 }),
 
-// ✅ 使用 HttpTestingController 验证真实 HTTP 交互
+// ✅ Use HttpTestingController to verify real HTTP interactions
 TestBed.configureTestingModule({
   providers: [
     provideHttpClient(),
@@ -474,7 +474,7 @@ TestBed.configureTestingModule({
   ],
 });
 
-// ✅ 浅渲染：只测试组件本身，Mock 子组件
+// ✅ Shallow rendering: test the component itself, mock child components
 describe('UserProfile', () => {
   it('should pass user to child', () => {
     const fixture = TestBed.createComponent(UserProfile);
@@ -489,12 +489,12 @@ describe('UserProfile', () => {
 
 ---
 
-## 路由守卫
+## Route Guards
 
 ### AuthGuard / CanActivate
 
 ```typescript
-// ✅ 函数式路由守卫（Angular 15+ 推荐）
+// ✅ Functional route guards (recommended since Angular 15+)
 export const authGuard: CanActivateFn = (route, state) => {
   const auth = inject(AuthService);
   const router = inject(Router);
@@ -506,7 +506,7 @@ export const authGuard: CanActivateFn = (route, state) => {
   });
 };
 
-// 使用
+// Usage
 export const routes: Routes = [
   {
     path: 'dashboard',
@@ -516,10 +516,10 @@ export const routes: Routes = [
 ];
 ```
 
-### 延迟加载路由守卫
+### Lazy-loaded route guards
 
 ```typescript
-// ✅ 守卫在路由加载时才被解析
+// ✅ Guard is resolved when the route loads
 // auth.guard.ts
 export const authGuard: CanActivateFn = () => {
   const auth = inject(AuthService);
@@ -536,10 +536,10 @@ export const routes: Routes = [
 ];
 ```
 
-### 参数化路由守卫
+### Parameterized route guards
 
 ```typescript
-// ✅ 带角色参数的守卫
+// ✅ Guard with role parameters
 export function roleGuard(allowedRoles: string[]): CanActivateFn {
   return (route, state) => {
     const auth = inject(AuthService);
@@ -548,7 +548,7 @@ export function roleGuard(allowedRoles: string[]): CanActivateFn {
   };
 }
 
-// 使用
+// Usage
 {
   path: 'admin',
   component: AdminComponent,
@@ -556,10 +556,10 @@ export function roleGuard(allowedRoles: string[]): CanActivateFn {
 }
 ```
 
-### CanDeactivate 守卫
+### CanDeactivate guards
 
 ```typescript
-// ✅ 防止未保存修改的导航离开
+// ✅ Prevent navigating away with unsaved changes
 export const unsavedChangesGuard: CanDeactivateFn<EditFormComponent> = (
   component
 ) => {
@@ -572,32 +572,32 @@ export const unsavedChangesGuard: CanDeactivateFn<EditFormComponent> = (
 
 ---
 
-## 依赖注入模式
+## Dependency Injection Patterns
 
-### InjectionToken 使用
+### InjectionToken usage
 
 ```typescript
-// ❌ 使用字符串 token——易冲突且无类型安全
+// ❌ String tokens — collision-prone and not type-safe
 providers: [{ provide: 'API_URL', useValue: 'https://api.example.com' }]
 
-// ✅ InjectionToken 提供类型安全
+// ✅ InjectionToken provides type safety
 export const API_URL = new InjectionToken<string>('API_URL');
 
 providers: [{ provide: API_URL, useValue: 'https://api.example.com' }]
 
-// 使用
+// Usage
 private apiUrl = inject(API_URL);
 ```
 
-### 多级提供者
+### Multi-level providers
 
 ```typescript
-// ✅ 不同注入层级
-// 根级——全局单例
+// ✅ Different injection scopes
+// Root — global singleton
 @Injectable({ providedIn: 'root' })
 export class GlobalService {}
 
-// 组件级——每个组件实例独立
+// Component — one instance per component instance
 @Component({
   providers: [LocalService],
 })
@@ -605,7 +605,7 @@ export class MyComponent {
   private local = inject(LocalService);
 }
 
-// 路由级——路由及其子路由共享
+// Route — shared by the route and its children
 {
   path: 'checkout',
   providers: [CheckoutService],
@@ -613,10 +613,10 @@ export class MyComponent {
 }
 ```
 
-### 工厂提供者
+### Factory providers
 
 ```typescript
-// ✅ 根据条件动态提供不同实现
+// ✅ Dynamically provide different implementations based on conditions
 export const themeProvider: FactoryProvider = {
   provide: ThemeService,
   useFactory: () => {
@@ -628,7 +628,7 @@ export const themeProvider: FactoryProvider = {
   },
 };
 
-// ✅ 使用环境变量配置
+// ✅ Configure from environment variables
 export const apiConfigProvider: FactoryProvider = {
   provide: ApiConfig,
   useFactory: () => {
@@ -644,10 +644,10 @@ export const apiConfigProvider: FactoryProvider = {
 
 ## HttpInterceptor
 
-### 认证 Token 拦截器
+### Auth token interceptor
 
 ```typescript
-// ✅ 函数式拦截器——自动附加 Auth Token
+// ✅ Functional interceptor — automatically attaches Auth Token
 export function authInterceptor(
   req: HttpRequest<unknown>,
   next: HttpHandlerFn
@@ -660,14 +660,14 @@ export function authInterceptor(
   }));
 }
 
-// 注册
+// Register
 provideHttpClient(withInterceptors([authInterceptor]))
 ```
 
-### 错误处理拦截器
+### Error-handling interceptor
 
 ```typescript
-// ✅ 函数式拦截器——统一错误处理
+// ✅ Functional interceptor — unified error handling
 export function errorInterceptor(
   req: HttpRequest<unknown>,
   next: HttpHandlerFn
@@ -688,10 +688,10 @@ export function errorInterceptor(
 }
 ```
 
-### 请求/响应转换
+### Request/response transformation
 
 ```typescript
-// ✅ 函数式拦截器——自动 camelCase ↔ snake_case
+// ✅ Functional interceptor — automatic camelCase ↔ snake_case
 export function transformInterceptor(
   req: HttpRequest<unknown>,
   next: HttpHandlerFn
@@ -710,12 +710,12 @@ export function transformInterceptor(
 }
 ```
 
-### 拦截器顺序
+### Interceptor order
 
 ```typescript
-// ✅ 拦截器按注册顺序执行
-// 请求：A → B → C → 后端
-// 响应：后端 → C → B → A
+// ✅ Interceptors run in registration order
+// Request: A → B → C → backend
+// Response: backend → C → B → A
 provideHttpClient(
   withInterceptors([
     authInterceptor,
@@ -727,42 +727,42 @@ provideHttpClient(
 
 ## Review Checklist
 
-### Signals 与变更检测
+### Signals & change detection
 
-- [ ] Signal + OnPush 用于模板状态（非可变对象）
-- [ ] `@Input()` 对象通过新引用更新（非变异）
-- [ ] 派生状态用 `computed()`，不用 `effect()`
-- [ ] `effect()` 中 Signal 读取在 `await` 之前
-- [ ] `effect()` 只用于 DOM 操作、日志、外部源订阅
+- [ ] Signal + OnPush used for template state (not mutable objects)
+- [ ] `@Input()` objects updated via new references (not mutation)
+- [ ] Derived state uses `computed()`, not `effect()`
+- [ ] Signal reads inside `effect()` happen before `await`
+- [ ] `effect()` only for DOM work, logging, external subscriptions
 
-### Standalone 组件
+### Standalone components
 
-- [ ] 无 `standalone: false`（Angular 19+）
-- [ ] 组件通过 `imports` 数组导入依赖
-- [ ] 无不必要的 `@NgModule`
+- [ ] No `standalone: false` (Angular 19+)
+- [ ] Components import dependencies via the `imports` array
+- [ ] No unnecessary `@NgModule`
 
 ### RxJS
 
-- [ ] `.subscribe()` 配 `takeUntilDestroyed` 或 `async` pipe
-- [ ] 优先 `toSignal` 而非 `AsyncPipe`
-- [ ] 无重复 `toSignal` 调用
+- [ ] `.subscribe()` paired with `takeUntilDestroyed` or `async` pipe
+- [ ] Prefer `toSignal` over `AsyncPipe`
+- [ ] No repeated `toSignal` calls
 
 ### Zoneless
 
-- [ ] 模板状态通过 Signal 管理（非普通属性）
-- [ ] 无 `NgZone.onStable` / `NgZone.onMicrotaskEmpty`
-- [ ] Reactive Forms 变异后有 `markForCheck()`
+- [ ] Template state managed via Signals (not plain properties)
+- [ ] No `NgZone.onStable` / `NgZone.onMicrotaskEmpty`
+- [ ] Reactive Forms mutations followed by `markForCheck()`
 
-### 模板
+### Templates
 
-- [ ] 复杂逻辑提取为 `computed` Signal
-- [ ] 使用原生 `[class]`/`[style]` 而非 `NgClass`/`NgStyle`
-- [ ] 模板专用成员标记 `protected`
-- [ ] `input`/`output`/`model` 属性标记 `readonly`
-- [ ] 事件处理器以操作命名（`saveData` 而非 `handleClick`）
+- [ ] Complex logic extracted into `computed` Signals
+- [ ] Native `[class]`/`[style]` instead of `NgClass`/`NgStyle`
+- [ ] Template-only members marked `protected`
+- [ ] `input`/`output`/`model` properties marked `readonly`
+- [ ] Event handlers named by action (`saveData`, not `handleClick`)
 
-### 性能
+### Performance
 
-- [ ] `effect()` 不用于状态同步
-- [ ] `afterRenderEffect` 分离读写阶段
-- [ ] `inject()` 用于依赖注入
+- [ ] `effect()` not used for state sync
+- [ ] `afterRenderEffect` separates read/write phases
+- [ ] `inject()` used for dependency injection
