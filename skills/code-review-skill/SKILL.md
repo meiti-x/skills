@@ -14,6 +14,8 @@ allowed-tools:
   - Glob
   - Bash
   - WebFetch
+  - CallMcpTool
+  - CallDynamicTool
 ---
 
 # Code Review Skill
@@ -37,6 +39,14 @@ Transform code reviews from gatekeeping to knowledge sharing through constructiv
 
 There is no perfect code in the world. Approve when a change improves overall code health and fits project conventions — even if it is not how you would have written it. Do not block a merge solely because the code is imperfect.
 
+**Be critical, not captive to the author’s implementation.** Judge the change against the **task contract** (Jira / API / observable behavior / security threat model), not against how clever or tidy the diff looks. Do not rubber-stamp a design just because the PR is small, well-factored, or documented. Praise structure when it helps; still ask what breaks, what is untested, what the client must do, and whether the claimed fix is real.
+
+**Anti-bias (review judgment — same spirit as §6 for tests):**
+- Prefer outcomes: status codes, persisted effects, AuthZ deny paths, threat reduced vs not
+- Do not treat “refactored into helpers” or “nice doc” as proof of correctness
+- Do not defend the current private shape; if an equivalent cleaner approach would still meet the contract, findings should still hold
+- Flag when the solution only moves risk (e.g. secret still in body while claiming “security fix”) without naming the real threat boundary
+
 **Goals of Code Review:**
 - Catch bugs and edge cases
 - Ensure code maintainability
@@ -51,6 +61,7 @@ There is no perfect code in the world. Approve when a change improves overall co
 - Block progress unnecessarily
 - Rewrite to your preference
 - Demand perfection that does not exist
+- Echo the PR narrative without verifying evidence
 
 ### 2. Effective Feedback
 
@@ -123,22 +134,24 @@ Checklist for every new or changed endpoint / use case:
 
 Flag: missing guard on mutating/sensitive reads, trust of client-supplied role/tenant IDs, checks only on happy path, or AuthZ bypassed in tests that ship as production code paths.
 
-### 6. Tests must not bias to implementation
+### 6. Do not bias to implementation (tests **and** review)
 
-Tests assert **observable behavior and contracts**, not the current private shape of the code. Implementation-biased tests are a finding (🟡 `[important]`, or 🔴 if they freeze a bug / block safe refactors).
+**Tests** assert **observable behavior and contracts**, not the current private shape of the code. Implementation-biased tests are a finding (🟡 `[important]`, or 🔴 if they freeze a bug / block safe refactors).
 
-**Prefer:**
+**Prefer (tests):**
 - Inputs → outputs, status codes, error `cause`/client message contracts, persisted effects, emitted events
 - Specs that still pass after an internal rename, extract, or equivalent refactor
 - Failure modes and invariants (“invalid data must not be persisted”) stated as outcomes
 
-**Reject / flag:**
+**Reject / flag (tests):**
 - Asserting private helpers, call order of internals, or exact collaborator spy sequences when a public outcome would suffice
 - Specs that only mirror the implementation you just wrote (rubber-stamp / tautology)
 - Brittle mocks that re-encode algorithm steps instead of boundaries
 - Coverage of happy path only while locking in one implementation detail
 
 **Quick check:** if a cleaner equivalent implementation would fail the test without changing user-visible behavior, the test is biased — ask to rewrite it around the contract.
+
+**Review writeup (same rule):** HTML findings and «چطور کار می‌کند» / front examples must describe **external contract** (HTTP shape, status, AuthZ, threat). Do not grade the PR by internal function split or praise refactor as if it proved security/correctness. When suggesting tests under `how-front-uses` or diff review, demand contract tests, not spies on private helpers.
 
 When `AGENTS.md` says controller/service specs and tests-before-code, enforce that *and* this anti-bias rule together.
 
@@ -171,10 +184,10 @@ Reviews under a local `Projects/` portfolio must confirm the change lands in the
 **Diff base branch (mandatory):**
 | Repo | Compare against |
 |------|-----------------|
-| `adanest` only | `main...HEAD` (e.g. `git diff main...HEAD`) |
-| All other Projects repos (`adanium`, `middle`, `kilid`, `backoffice`, `backoffice-banks`, bank middles, …) | `stage...HEAD` (e.g. `git diff stage...HEAD`) |
+| `adanest` only | `origin/main...HEAD` (fetch `main` first; local `main` alone may be stale) |
+| All other Projects repos (`adanium`, `middle`, `kilid`, `backoffice`, `backoffice-banks`, bank middles, …) | `origin/stage...HEAD` (fetch `stage` first; local `stage` alone may be stale) |
 
-Do **not** use `main` as the review base outside `adanest`. If `stage` (or `main` for adanest) is missing locally, fetch it first; if still missing, stop and ask — do not silently fall back to the wrong base.
+Do **not** use `main` as the review base outside `adanest`. Always prefer the remote-tracking ref after `git fetch origin <base>` so merge-base matches the shared branch. If the remote base is still missing, stop and ask — do not silently fall back to the wrong base.
 
 ## Review Process
 
@@ -183,31 +196,88 @@ Do **not** use `main` as the review base outside `adanest`. If `stage` (or `main
 Before other review work:
 
 1. Identify which folder under `Projects/` contains the diff (`adanest`, `adanium`, `middle`, `kilid`, `backoffice`, `backoffice-banks`, bank middles, …).
-2. **Stop and ask for task description** if the user has not already provided ticket/acceptance text in this turn (full ask happens in Phase 2 — do not dive into the diff yet).
+2. **Resolve task description via Jira first** (Phase 2). Do not dive into the diff until intent is clear. Ask the user only if Jira/MCP cannot supply it.
 3. Match the task/ticket to that product (rewrite vs legacy vs kilid vs backoffice).
 4. Apply the portfolio map in §7. Wrong project or unsafe legacy impact → stop and report before deep review.
-5. Pick the **diff base**: `main...HEAD` **only** for `adanest`; `stage...HEAD` for every other project. Record which base you used.
+5. Pick the **diff base**: `origin/main...HEAD` **only** for `adanest`; `origin/stage...HEAD` for every other project (fetch first). Record which base you used.
 6. For `adanest`: confirm Adaboom stays in shared integration (no new `middle` coupling).
 7. For `adanium` / `middle` / `backoffice`: confirm the change is **safe for the old stack** still in production.
 8. For `kilid` / `backoffice-banks` / bank middles: confirm per-bank + multi-DB + bank-middle assumptions still hold.
 9. Note any required sibling-repo follow-ups.
 
-### Phase 2: Context Gathering (2-3 minutes) — **ask for task desc first**
+### Phase 2: Context Gathering (2-3 minutes) — **Jira task first**
 
 **Hard gate — do not start the code review until task intent is clear.**
 
-1. **Ask the user for the task description** (ticket text, acceptance criteria, or what the change is supposed to do) unless they already pasted it in the same message that triggered the review.
-2. If a PR/issue link exists, read it — but still confirm with the user when the desc is empty, vague, or missing (“این PR چی باید حل کنه؟”).
-3. Do **not** invent the requirement only from the diff. Diff shows *what changed*; task desc defines *what should be true*.
-4. After you have the desc, continue:
+1. **Resolve the Jira key** (e.g. `KLD-7434`) from, in order:
+   - Explicit key/URL in the user’s message
+   - Current branch name (`git branch --show-current`, patterns like `KLD-####`, `feat/KLD-####`, `fix/ABC-123`)
+   - Recent commit subjects / PR title when available
+2. **Fetch the issue from self-hosted Jira via MCP** (server `jira` = `mcp-atlassian`; credentials in `~/.config/mcp-atlassian.env`):
+   - Discover tools on namespace `jira`, then call the tools below. Prefer MCP; if MCP is unloaded, fall back to Jira REST with `JIRA_PERSONAL_TOKEN` from that env file (still do not invent fields).
+   - If auth fails, tell the user to fix `JIRA_PERSONAL_TOKEN` / reload MCP — do not invent the ticket.
+3. **Required discovery (must gather before review)** — treat missing MCP as incomplete context, not optional:
+   - **Description** — full issue description (and acceptance / custom fields when present). Use `jira_get_issue` with fields that include `description` (and expand/rendered body when available).
+   - **Comments** — all comments that affect scope (AC changes, QA notes, “fixed by…”, blockers). Request `comment` on `jira_get_issue` or equivalent; do not stop at summary-only.
+   - **Attachments** — list every attachment (filename, mime, size, author, created). Download / inspect with `jira_download_attachments` and `jira_get_issue_images` when present (screenshots, logs, specs). Note contents relevant to the review; do not skip “there are attachments” without opening them when they look like requirements or bug evidence.
+   - **Parent task** — resolve parent hierarchy: `parent` (sub-task), epic / parent link, and linked “is blocked by” / “relates to” when they define scope. If parent exists, also fetch **parent summary + description** via `jira_get_issue` on the parent key. Review correctness against child + parent intent.
+   - Also record: summary, status, issue type, priority, assignee, linked issues.
+4. **Use that data in the review** — correctness-vs-spec must check the diff against description + comments + attachment evidence + parent scope (not summary alone). Flag 🟡/🔴 when the change ignores an AC/comment/attachment requirement or contradicts the parent.
+5. **Triage attachment / security-report items** (when present) — do **not** treat “developer replied in Jira” as “fixed in code”. For each material finding, classify explicitly:
+   - **fixed in diff** — code on this branch addresses it
+   - **reply only** — explained / accepted risk / out of scope; no code change here
+   - **report positive (good move)** — the document itself lists it as a security improvement (e.g. log `cleanse`, MIME sniffing). These are **not** leaks and must not appear as open vulnerabilities
+   - **false / weak claim** — claim does not match this repo’s code (wrong path, already guarded); say so with evidence
+   - **open sibling** — needs another client/repo/ticket (e.g. web must call a new API)
+   Put this map in the HTML when the review is **full** mode (see Review modes). Skip the long table in **diff-only** mode unless the user asks.
+6. **Ask the user only when needed**: no key found, Jira empty/vague after fetch, MCP/REST unavailable, or user paste conflicts with Jira (confirm which wins).
+7. Do **not** invent the requirement only from the diff. Diff shows *what changed*; Jira (desc/comments/attachments/parent) defines *what should be true*.
+8. After you have the desc, continue:
    - Check PR size (>400 lines? Ask to split)
    - Review CI/CD status (tests passing?)
    - Note architectural decisions relevant to the task
    - Open and skim project `AGENTS.md` for conventions that apply
 
-If the user declines to give a desc, record that in the HTML review and treat correctness-vs-spec findings as limited / FYI.
+In the HTML «شرح task» section include: Jira key, summary, **parent** (key + summary), **description** (or excerpt), **comments** (bullets with author/date when material), **attachments** (names + what you learned), and source (Jira MCP / REST / user paste / missing). If Jira was unavailable and the user declined a desc, record that and treat correctness-vs-spec findings as limited / FYI.
 
-> For large diffs, pipe the diff through [`scripts/pr-analyzer.py`](scripts/pr-analyzer.py) using the correct base (`git diff main...HEAD` in `adanest` only; `git diff stage...HEAD` elsewhere) to triage complexity before reading.
+> For large diffs, pipe the diff through [`scripts/pr-analyzer.py`](scripts/pr-analyzer.py) using the correct base (`git diff origin/main...HEAD` in `adanest` only; `git diff origin/stage...HEAD` elsewhere) to triage complexity before reading.
+
+### Review modes & user prompts
+
+Default is **full** (Jira + attachments triage + diff). Honor explicit user narrowing or **lens** chips (can combine, e.g. `lens: diff-only, how-it-works`).
+
+| Prompt / ask | Mode / lens | HTML / behavior |
+|--------------|-------------|-----------------|
+| (default) / full review | **full** | Task + findings-vs-status (if security attachments) + diff findings |
+| “only review the code diff” / `diff-only` | **diff-only** | Short task blurb; **no** long security-report reconciliation; findings only from the diff |
+| `/review answered-vs-fixed` or “was it fixed or only replied?” | **answered-vs-fixed** | Mandatory table: each Jira/attachment finding → `fixed in diff` \| `reply only` \| `report positive` \| `false/weak` \| `open sibling`. Comment ≠ fix. Stay critical; do not bias toward the developer’s story. |
+| `/review how-it-works` | **how-it-works** | Section «چطور کار می‌کند؟»: mount/config gates, request flow, auth/signature, honest **threat model** (what improves vs what stays visible). Criticize overclaiming. |
+| `/review how-front-uses` | **how-front-uses** | Section «فرانت / client چطور استفاده کند؟»: copy-pasteable `fetch`/helper examples, auth headers, signature-over-outer rules, multipart, don’ts. Contract-level, not internal helper names. |
+| `lens: …` one-liner chips | combine | Parse chips from the user message; apply each. Supported chips: `diff-only`, `security`, `answered-vs-fixed`, `how-it-works`, `front` (alias `how-front-uses`), `syntax`, `full`. |
+| “update HTML with …” | patch | Keep current mode; add/fix only the named section; reopen Chrome. |
+
+**Prompt text to recognize (paste-friendly):**
+
+```text
+/review answered-vs-fixed
+برای هر یافتهٔ Jira/attachment بگو: fixed in diff | reply only | report positive |
+false claim | open sibling — جواب comment را با fix قاطی نکن. انتقادی باش؛
+narrative نویسنده را بدون evidence نپذیر.
+
+/review how-it-works
+برای middleware/protocol مبهم: در HTML بگو چطور کار می‌کند +
+threat model صادقانه (مثلاً URL wrap ≠ body encrypt).
+
+/review how-front-uses
+مثال request برای front/client + signature/auth notes + چه کار نکند.
+روی contract بیرونی بنویس، نه شکل private implementation.
+
+lens: diff-only | security | answered-vs-fixed | how-it-works | front | syntax | full
+```
+
+Still resolve Jira enough to know intent in **diff-only**; do not pretend attachment findings were fixed by silence.
+
+In every mode: stay **critical** and **not biased to implementation** (§1 + §6) — findings cite observable contract / threat / AuthZ, not “looks clean.”
 
 ### Phase 3: High-Level Review (5-10 minutes)
 
@@ -242,17 +312,18 @@ For each file, check:
 
 1. Summarize key concerns
 2. Highlight what you liked
-3. Confirm correct-project / portfolio check (Phase 1) — name the repo, diff base (`main` vs `stage`), and any sibling impact
+3. Confirm correct-project / portfolio check (Phase 1) — name the repo, diff base (`origin/main` vs `origin/stage`), and any sibling impact
 4. Confirm `AGENTS.md` double-check was done (or note that none exists)
 5. Confirm permission checking was verified (or N/A with reason)
 6. Confirm tests are behavior-focused, not implementation-biased (§6) — or N/A
-7. Make clear decision:
+7. For opaque protocol / middleware / gateway-style changes: confirm the HTML briefly explains **how it works** and **how clients/front call it** (see Deliverable)
+8. Make clear decision:
    - ✅ Approve
    - 💬 Comment (minor suggestions)
    - 🔄 Request Changes (must address)
-8. **Write all review comments to an HTML file under `/tmp`** (see Deliverable below) — do not leave them only in chat
-9. **Open that HTML in Chrome** (see Deliverable) — do this after the file is written, before ending the review
-10. Offer to pair if complex
+9. **Write all review comments to an HTML file under `/tmp`** (see Deliverable below) — do not leave them only in chat
+10. **Open that HTML in Chrome** (see Deliverable) — do this after the file is written, before ending the review
+11. Offer to pair if complex
 
 ### Deliverable: review HTML in `/tmp` (friendly Persian, Vazirmatn, syntax highlight)
 
@@ -307,9 +378,25 @@ Always write the review as a single HTML file:
     <h2>نتیجه</h2>
     <p>…</p>
     <h2>شرح task</h2>
-    <p>… (متن کاربر / ticket — یا «کاربر نداد»)</p>
+    <p>… (Jira KEY — summary؛ منبع: Jira MCP / REST / paste)</p>
+    <h3>Parent</h3>
+    <p>… (KEY — summary / desc؛ یا «ندارد»)</p>
+    <h3>Description</h3>
+    <p>…</p>
+    <h3>Comments</h3>
+    <ul>…</ul>
+    <h3>Attachments</h3>
+    <ul>… (نام فایل + یافته)</ul>
     <h2>پروژه صحیح در Projects</h2>
     <ul>…</ul>
+    <!-- full mode + security/attachments: optional table -->
+    <h2>یافته‌های گزارش vs وضعیت واقعی</h2>
+    <!-- rows: fixed in diff | reply only | report positive | false/weak | open sibling -->
+    <h2>موارد مثبت داخل خودِ گزارش (leak نیستند)</h2>
+    <!-- only when the attachment lists improvements as good moves -->
+    <!-- opaque protocol / gateway / middleware: explain mechanism + client usage -->
+    <h2>… چطور کار می‌کند؟</h2>
+    <h2>فرانت / client چطور استفاده کند؟</h2>
     <h2>نکات مثبت</h2>
     <ul>…</ul>
     <h2>یافته‌ها</h2>
@@ -329,15 +416,19 @@ Always write the review as a single HTML file:
 </html>
 ```
 
+**HTML extras (when applicable):**
+- **Security / audit attachments (full mode):** table «یافته‌های گزارش vs وضعیت واقعی» with the triage labels above; separate «موارد مثبت…» so report good-moves (log cleanse, etc.) are never listed as open leaks.
+- **Opaque transport / gateway / wrap middleware:** short «چطور کار می‌کند؟» (mount conditions, unwrap flow, auth/signature implications) plus «فرانت / client چطور استفاده کند؟» with copy-pasteable request shapes. Be honest about threat model (e.g. moving secrets off the URL line ≠ encrypting the body).
+- **diff-only mode:** omit the long report-triage tables; keep mechanism/client sections if they help understand the diff.
+
 **After the file is written, open it in Chrome** (required):
 
 ```bash
-google-chrome "/tmp/code-review-<repo>-<branch-or-short-sha>.html"
-# fallbacks if needed: google-chrome-stable, chromium, or
-# xdg-open via Chrome: gtk-launch / desktop handler only if chrome binary missing
+google-chrome-stable "/tmp/code-review-<repo>-<branch-or-short-sha>.html"
+# fallbacks: google-chrome, then chromium
 ```
 
-Prefer `google-chrome` or `google-chrome-stable`. On failure, try `chromium` then report the path. Do not skip opening when Chrome/Chromium is available.
+Prefer `google-chrome-stable` or `google-chrome`. On failure, try `chromium` then report the path. Do not skip opening when Chrome/Chromium is available.
 
 Chat: give the `/tmp/...html` path. That HTML file is the source of truth for comments — not chat-only prose.
 
